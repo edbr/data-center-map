@@ -40,17 +40,28 @@ export default function DataCenterMap(){
     resizeObserver.observe(el.current);
     requestAnimationFrame(resize);
     let usingFallback = !remoteStyle;
+    let styleSettled = false;
+    let styleTimeout: ReturnType<typeof setTimeout>;
+    const activateFallback = () => {
+      if (usingFallback || styleSettled) return;
+      usingFallback = true;
+      setStatus("Loading fallback basemap…");
+      map.setStyle(fallbackStyle);
+    };
+    const styleReady = new Promise<void>(resolve => {
+      map.once("style.load", () => {
+        styleSettled = true;
+        clearTimeout(styleTimeout);
+        resolve();
+      });
+      styleTimeout = setTimeout(activateFallback, 10000);
+    });
     map.on("error", event => {
       console.error("Map error:", event.error);
-      // A configured Mapbox token can still be invalid, expired, or URL-restricted.
-      // Recover instead of leaving the user with an empty canvas.
-      if (!usingFallback && !map.isStyleLoaded()) {
-        usingFallback = true;
-        setStatus("Loading fallback basemap…");
-        map.setStyle(fallbackStyle);
-      }
+      const message = event.error?.message ?? "";
+      if (/401|403|access token|unauthorized|forbidden|style.*(load|parse)/i.test(message)) activateFallback();
     });
-    Promise.all([new Promise<void>(r=>map.once("load",()=>r())),fetch("/data/data_centers_latest.json").then(r=>{if(!r.ok) throw new Error(`Data request failed: ${r.status}`); return r.json() as Promise<Row[]>;})]).then(([,rows])=>{
+    Promise.all([styleReady,fetch("/data/data_centers_latest.json").then(r=>{if(!r.ok) throw new Error(`Data request failed: ${r.status}`); return r.json() as Promise<Row[]>;})]).then(([,rows])=>{
       let skipped=0; const features:GeoJSON.Feature<GeoJSON.Point, Row>[]=[];
       for(const row of rows){const name=ALIAS[row.Country]||row.Country; const latitude=Number(row.Latitude),longitude=Number(row.Longitude); let coordinates:[number,number]; if(Number.isFinite(latitude)&&Number.isFinite(longitude)&&row.Latitude!==""&&row.Longitude!==""){coordinates=[longitude,latitude];}else{const base=COUNTRY[name];if(!base){skipped++;continue;}let h=0;for(const c of row.Facility_ID)h=(h*31+c.charCodeAt(0))>>>0;const a=(h%360)*Math.PI/180,radius=((h>>>9)%100)/100*4;coordinates=[base[0]+Math.cos(a)*radius,base[1]+Math.sin(a)*radius*.55];}features.push({type:"Feature",geometry:{type:"Point",coordinates},properties:{...row,Country:name}});}
       map.addSource("data-centers",{type:"geojson",data:{type:"FeatureCollection",features},cluster:true,clusterRadius:44,clusterMaxZoom:7});
@@ -62,7 +73,7 @@ export default function DataCenterMap(){
       for(const id of ["clusters","facilities"]) {map.on("mouseenter",id,()=>map.getCanvas().style.cursor="pointer");map.on("mouseleave",id,()=>map.getCanvas().style.cursor="");}
       setStatus(`${features.length.toLocaleString()} facilities · latest record per facility${skipped?` · ${skipped.toLocaleString()} without a usable country`:""}`);
     }).catch(error=>{console.error("Data center map failed:",error);setStatus("Could not load the data center data");});
-    return()=>{resizeObserver.disconnect();map.remove();mapRef.current=null};
+    return()=>{clearTimeout(styleTimeout);resizeObserver.disconnect();map.remove();mapRef.current=null};
   },[]);
   return <div className="relative bg-slate-950" style={{width:"100%",height:"100%",minHeight:"100dvh"}}><div ref={el} className="absolute inset-0" style={{width:"100%",height:"100%"}}/><section className="dc-header"><p>GLOBAL INFRASTRUCTURE</p><h1>Data Center Atlas</h1><span>{status}</span></section><aside className="dc-legend"><b>Water stress</b><span><i className="low"/>Low</span><span><i className="medium"/>Medium</span><span><i className="high"/>High</span><a href="https://www.geonames.org/" target="_blank" rel="noreferrer">GeoNames</a></aside></div>;
 }

@@ -10,10 +10,6 @@ const COUNTRY: Record<string, [number, number]> = {
 };
 const ALIAS: Record<string,string> = {Canadá:"Canada",México:"Mexico","Países Bajos":"Netherlands",Nederland:"Netherlands",España:"Spain",Japón:"Japan",Bélgica:"Belgium",Türkiye:"Turkey",Tailandia:"Thailand",Malasia:"Malaysia",Czechia:"Czech Republic",Grecia:"Greece",România:"Romania",Rumanía:"Romania",Norge:"Norway",Россия:"Russia",Sudáfrica:"South Africa",Sverige:"Sweden",Polska:"Poland",Finlandia:"Finland",Turquía:"Turkey","Republic of Korea":"South Korea",Taiwán:"Taiwan","Việt Nam":"Vietnam"};
 
-function parseCsv(text:string): Row[] {
-  const lines=text.trim().split(/\r?\n/), headers=lines[0].split(",");
-  return lines.slice(1).map(line=>{ const v:string[]=[], re=/(?:^|,)("(?:[^"]|"")*"|[^,]*)/g; let m; while((m=re.exec(line))) v.push(m[1].replace(/^"|"$/g,"").replace(/""/g,'"')); return Object.fromEntries(headers.map((h,i)=>[h,v[i]??""])); });
-}
 function escapeHtml(s:string){return s.replace(/[&<>'"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;","'":"&#39;",'"':"&quot;"}[c]!));}
 
 export default function DataCenterMap(){
@@ -54,10 +50,9 @@ export default function DataCenterMap(){
         map.setStyle(fallbackStyle);
       }
     });
-    Promise.all([new Promise<void>(r=>map.once("load",()=>r())),fetch("/data/data_center_hybrid.csv").then(r=>{if(!r.ok) throw new Error(`Data request failed: ${r.status}`); return r.text();})]).then(([,text])=>{
-      const latest=new Map<string,Row>(); for(const row of parseCsv(text)){const old=latest.get(row.Facility_ID); if(!old||+row.Year>+old.Year) latest.set(row.Facility_ID,row);}
+    Promise.all([new Promise<void>(r=>map.once("load",()=>r())),fetch("/data/data_centers_latest.json").then(r=>{if(!r.ok) throw new Error(`Data request failed: ${r.status}`); return r.json() as Promise<Row[]>;})]).then(([,rows])=>{
       let skipped=0; const features:GeoJSON.Feature<GeoJSON.Point, Row>[]=[];
-      for(const row of latest.values()){const name=ALIAS[row.Country]||row.Country; const latitude=Number(row.Latitude),longitude=Number(row.Longitude); let coordinates:[number,number]; if(Number.isFinite(latitude)&&Number.isFinite(longitude)&&row.Latitude!==""&&row.Longitude!==""){coordinates=[longitude,latitude];}else{const base=COUNTRY[name];if(!base){skipped++;continue;}let h=0;for(const c of row.Facility_ID)h=(h*31+c.charCodeAt(0))>>>0;const a=(h%360)*Math.PI/180,radius=((h>>>9)%100)/100*4;coordinates=[base[0]+Math.cos(a)*radius,base[1]+Math.sin(a)*radius*.55];}features.push({type:"Feature",geometry:{type:"Point",coordinates},properties:{...row,Country:name}});}
+      for(const row of rows){const name=ALIAS[row.Country]||row.Country; const latitude=Number(row.Latitude),longitude=Number(row.Longitude); let coordinates:[number,number]; if(Number.isFinite(latitude)&&Number.isFinite(longitude)&&row.Latitude!==""&&row.Longitude!==""){coordinates=[longitude,latitude];}else{const base=COUNTRY[name];if(!base){skipped++;continue;}let h=0;for(const c of row.Facility_ID)h=(h*31+c.charCodeAt(0))>>>0;const a=(h%360)*Math.PI/180,radius=((h>>>9)%100)/100*4;coordinates=[base[0]+Math.cos(a)*radius,base[1]+Math.sin(a)*radius*.55];}features.push({type:"Feature",geometry:{type:"Point",coordinates},properties:{...row,Country:name}});}
       map.addSource("data-centers",{type:"geojson",data:{type:"FeatureCollection",features},cluster:true,clusterRadius:44,clusterMaxZoom:7});
       map.addLayer({id:"clusters",type:"circle",source:"data-centers",filter:["has","point_count"],paint:{"circle-color":["step",["get","point_count"],"#38bdf8",100,"#a78bfa",1000,"#f472b6"],"circle-radius":["step",["get","point_count"],17,100,23,1000,31],"circle-stroke-color":"#fff","circle-stroke-width":2}});
       map.addLayer({id:"cluster-count",type:"symbol",source:"data-centers",filter:["has","point_count"],layout:{"text-field":["get","point_count_abbreviated"],"text-size":12},paint:{"text-color":"#fff"}});
